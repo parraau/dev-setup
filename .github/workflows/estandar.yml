@@ -25,13 +25,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0   # historial completo para que gitleaks revise commits viejos
+          persist-credentials: false   # después de bajar el código, ningún paso necesita el token
 
       - name: Herramientas del estándar
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: parraau/dev-setup
+          # El mismo commit que este workflow: llamado con @main trae main; llamado con un SHA, las
+          # herramientas quedan en ese SHA; en un PR de este repo se prueban las del PR.
+          ref: ${{ job.workflow_sha }}
           path: .estandar-augu
           token: ${{ secrets.DEV_SETUP_TOKEN || github.token }}
+          persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
