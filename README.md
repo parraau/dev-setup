@@ -70,6 +70,7 @@ dev-setup/
 ├── instalar/                 instaladores por máquina (Windows y Linux/macOS)
 ├── herramientas/
 │   ├── revisar-proyecto.sh   la revisión completa (la usan Actions, Codespaces y el comando revisar)
+│   ├── resumir-hallazgos.py  muestra regla, archivo y línea de cada hallazgo, sin copiar el código
 │   ├── reglas-augu.yml       reglas propias de Semgrep (innerHTML, eval, handlers inline, target=_blank)
 │   ├── instalar-linux.sh     Semgrep, pip-audit y gitleaks en Linux
 │   └── aplicar-a-proyecto.sh suma el estándar a un repo
@@ -83,4 +84,5 @@ dev-setup/
 
 - **Bloquea:** hallazgos de Semgrep, claves detectadas por gitleaks, dependencias con vulnerabilidades altas o críticas.
 - **Avisa:** patrones heredados de la plataforma web y hallazgos de diseño.
+- La salida muestra regla, archivo y línea, nunca el contenido: queda guardada en los registros de Actions.
 - Un falso positivo de Semgrep se silencia en esa línea con `// nosemgrep: <id-de-la-regla>` y una explicación al lado.

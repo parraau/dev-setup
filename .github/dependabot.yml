@@ -1,0 +1,9 @@
+# Propone una vez por mes las versiones nuevas de las acciones, con su SHA.
+# gitleaks no entra acá: se actualiza a mano en herramientas/instalar-linux.sh.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }   # no proponer versiones con menos de una semana publicadas
+    open-pull-requests-limit: 2

@@ -17,6 +17,18 @@ mal(){ printf '\033[31m  [BLOQUEA]\033[0m %s\n' "$1"; BLOQUEA=1; }
 aviso(){ printf '\033[33m  [AVISO]\033[0m   %s\n' "$1"; AVISOS=$((AVISOS+1)); }
 bien(){ printf '\033[32m  [OK]\033[0m      %s\n' "$1"; }
 
+# Los informes van a una carpeta temporal y en pantalla salen solo regla, archivo y línea: lo que se imprime
+# queda guardado en GitHub Actions y la línea encontrada puede tener una clave. Por lo mismo no se muestra
+# el texto de error de las herramientas, que a veces cita el archivo.
+INF=$(mktemp -d) || exit 2
+trap 'rm -rf "$INF"' EXIT
+PY=""
+for c in python3 python; do "$c" -c pass >/dev/null 2>&1 && { PY=$c; break; }; done
+resumir(){
+  if [ -n "$PY" ]; then "$PY" -I "$AQUI/resumir-hallazgos.py" "$1" "$2"
+  else echo "    (sin Python no se puede mostrar el detalle)"; return 2; fi
+}
+
 # Archivos de terceros o generados que no se revisan
 EXCLUIR=(--exclude node_modules --exclude dist --exclude build --exclude .next --exclude vendor --exclude .venv --exclude venv)
 
@@ -27,9 +39,10 @@ if tiene semgrep; then
     CONF+=(--config p/python)
     [ -f manage.py ] && CONF+=(--config p/django)
   fi
-  if semgrep scan "${CONF[@]}" "${EXCLUIR[@]}" --metrics=off --error --quiet .; then
+  if semgrep scan "${CONF[@]}" "${EXCLUIR[@]}" --metrics=off --error --quiet --json . >"$INF/semgrep.json" 2>/dev/null; then
     bien "Semgrep sin hallazgos"
   else
+    resumir semgrep "$INF/semgrep.json"
     mal "Semgrep encontró problemas (detalle arriba)"
   fi
 else
@@ -39,9 +52,9 @@ fi
 seccion "2. Claves filtradas en el repo y su historial (gitleaks)"
 if tiene gitleaks; then
   if [ -d .git ]; then
-    gitleaks detect --source . --no-banner --redact -v 2>&1 | grep -E "RuleID|File:|Commit:|Date:|leaks found|no leaks" && [ ${PIPESTATUS[0]} -eq 0 ] && bien "Sin claves en el historial" || mal "gitleaks encontró posibles claves (detalle arriba)"
+    gitleaks detect --source . --no-banner --redact --report-format json --report-path "$INF/gitleaks.json" >/dev/null 2>&1 && bien "Sin claves en el historial" || { resumir gitleaks "$INF/gitleaks.json"; mal "gitleaks encontró posibles claves (detalle arriba)"; }
   else
-    gitleaks detect --source . --no-git --no-banner --redact -v 2>&1 | grep -E "RuleID|File:|leaks found|no leaks" && [ ${PIPESTATUS[0]} -eq 0 ] && bien "Sin claves en los archivos" || mal "gitleaks encontró posibles claves"
+    gitleaks detect --source . --no-git --no-banner --redact --report-format json --report-path "$INF/gitleaks.json" >/dev/null 2>&1 && bien "Sin claves en los archivos" || { resumir gitleaks "$INF/gitleaks.json"; mal "gitleaks encontró posibles claves (detalle arriba)"; }
   fi
 else
   aviso "gitleaks no instalado: solo se revisaron secretos con Semgrep"
@@ -53,9 +66,9 @@ PODA=(-path "*/node_modules" -o -path "*/.git" -o -path "*/.venv" -o -path "*/ve
 while IFS= read -r pj; do
   d=$(dirname "$pj"); REVISO=1
   if [ -f "$d/package-lock.json" ]; then
-    (cd "$d" && npm audit --audit-level=high --omit=dev >/tmp/npm-audit.txt 2>&1) && bien "npm $d: sin vulnerabilidades altas o críticas" || { tail -15 /tmp/npm-audit.txt | sed 's/^/    /'; mal "npm $d: vulnerabilidades altas o críticas"; }
+    (cd "$d" && npm audit --audit-level=high --omit=dev --json >"$INF/npm.json" 2>/dev/null) && bien "npm $d: sin vulnerabilidades altas o críticas" || { resumir npm "$INF/npm.json"; mal "npm $d: vulnerabilidades altas o críticas"; }
   elif [ -f "$d/pnpm-lock.yaml" ] && tiene pnpm; then
-    (cd "$d" && pnpm audit --audit-level high --prod) && bien "pnpm $d: OK" || mal "pnpm $d: vulnerabilidades altas o críticas"
+    (cd "$d" && pnpm audit --audit-level high --prod --json >"$INF/npm.json" 2>/dev/null) && bien "pnpm $d: OK" || { resumir npm "$INF/npm.json"; mal "pnpm $d: vulnerabilidades altas o críticas"; }
   else
     aviso "$d/package.json sin lockfile: commitear package-lock.json para poder auditar y fijar versiones"
   fi
@@ -67,15 +80,14 @@ while IFS= read -r rq; do
   REVISO=1
   # Si todo está fijado con ==, modo rápido (sin resolver dependencias); si no, modo completo
   if grep -vE '^\s*(#|$|-)' "$rq" | grep -qv '=='; then MODO=(); else MODO=(--no-deps --disable-pip); fi
-  $PA -r "$rq" "${MODO[@]}" -s osv --progress-spinner off && bien "Python $rq: sin vulnerabilidades conocidas" || mal "pip-audit $rq: hay dependencias vulnerables"
+  $PA -r "$rq" "${MODO[@]}" -s osv --progress-spinner off -f json >"$INF/pip.json" 2>/dev/null && bien "Python $rq: sin vulnerabilidades conocidas" || { resumir pip-audit "$INF/pip.json"; mal "pip-audit $rq: hay dependencias vulnerables o no se pudo revisar"; }
 done < <(find . \( "${PODA[@]}" \) -prune -o -name "requirements*.txt" -print 2>/dev/null)
 [ $REVISO = 0 ] && bien "Sin dependencias declaradas"
 
 seccion "4. Plataforma web (Modern Web Guidance: patrones heredados)"
 if tiene npx; then
-  SALIDA=$(npx -y modern-web-guidance@latest legacy-scan . 2>/dev/null | grep -v "npm notice")
-  echo "$SALIDA" | sed 's/^/  /'
-  if echo "$SALIDA" | grep -qE '^0 findings|^\s*0 findings'; then bien "Sin patrones heredados detectados"; else aviso "Hay patrones para modernizar (no bloquea)"; fi
+  npx -y modern-web-guidance@latest legacy-scan . --json >"$INF/plataforma.json" 2>/dev/null
+  if resumir plataforma "$INF/plataforma.json"; then bien "Sin patrones heredados detectados"; else aviso "Hay patrones para modernizar (no bloquea)"; fi
 else
   aviso "npx no disponible"
 fi
@@ -87,7 +99,8 @@ if [ -z "$HTMLS" ]; then
 elif tiene npx; then
   for f in $HTMLS; do
     echo "  -> $f"
-    npx -y impeccable detect "$f" 2>/dev/null | grep -v "npm notice" | sed 's/^/     /' || aviso "impeccable marcó hallazgos en $f"
+    npx -y impeccable detect --json "$f" >"$INF/diseno.json" 2>/dev/null
+    resumir diseno "$INF/diseno.json"
   done
 fi
 
