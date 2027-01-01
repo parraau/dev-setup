@@ -5,4 +5,5 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }   # no proponer versiones con menos de una semana publicadas
     open-pull-requests-limit: 2
